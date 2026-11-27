@@ -32,10 +32,26 @@
   const WARN_T = 1.7, SINK_T = 0.7, RISE_T = 1.0;
   const THROW_LOCK = 0.3;
 
-  const FACE_TEX = [V.makeFaceTex(1), V.makeFaceTex(2), V.makeFaceTex(3)];
+  const nbrOf = (i) => ({ n: i >= 3, s: i < 6, w: i % 3 > 0, e: i % 3 < 2 });
   const TEX_NORMAL = [];
-  for (let i = 0; i < 9; i++) TEX_NORMAL.push(V.makePlatformTex(i, 'normal'));
-  const TEX_SHRINE = V.makePlatformTex(4, 'shrine');
+  const UNDER_TEX = [];
+  for (let i = 0; i < 9; i++) {
+    TEX_NORMAL.push(V.makeIslandTex(i, 'normal', nbrOf(i)));
+    UNDER_TEX.push(V.makeUnderTex(i));
+  }
+  const TEX_SHRINE = V.makeIslandTex(4, 'shrine', nbrOf(4));
+  const BRIDGE_TEX = V.makeBridgeTex(V.GAP + 16);
+  const BW = V.BW;
+  // bridges between orthogonal neighbours
+  const BRIDGES = [];
+  for (let r = 0; r < 3; r++) {
+    for (let c = 0; c < 3; c++) {
+      const i = r * 3 + c;
+      const x = c * STEP, y = r * STEP;
+      if (c < 2) BRIDGES.push({ a: i, b: i + 1, horiz: true, x: x + PS - 8, y: y + PS / 2 - BW / 2, w: GAP + 16, h: BW, active: true });
+      if (r < 2) BRIDGES.push({ a: i, b: i + 3, horiz: false, x: x + PS / 2 - BW / 2, y: y + PS - 8, w: BW, h: GAP + 16, active: true });
+    }
+  }
   const BACKDROP = V.makeBackdrop();
 
   // ================================================================ input
@@ -131,7 +147,8 @@
         const i = r * 3 + c;
         ps.push({
           i, c, r, x: c * STEP, y: r * STEP, state: 'solid', t: 0, kind: 'normal', cargo: null,
-          tex: TEX_NORMAL[i], face: FACE_TEX[i % 3], cracks: makeCracks(i), riseFx: 0, nextKind: null,
+          tex: TEX_NORMAL[i], under: UNDER_TEX[i], cracks: makeCracks(i), riseFx: 0, nextKind: null,
+          waterfall: [1, 3, 5, 6, 8].includes(i) ? 70 + ((i * 53) % 200) : 0,
         });
       }
     }
@@ -169,7 +186,7 @@
       const p = G.plats[pi];
       G.pickups.push({ kind: 'weapon', w: rollWeapon(1), x: p.x + PS / 2 + V.rand(-60, 60), y: p.y + PS / 2 + V.rand(-60, 60), t: 0, plat: pi });
     }
-    showBanner('THE PROVING GROUNDS', 'Weapons rise with the stones. Grab them.');
+    showBanner('THE SKY ISLES', 'Weapons rise with the islands. Grab them.');
   }
 
   function showBanner(title, sub, dur = 3) {
@@ -180,12 +197,66 @@
   const solidState = (p) => p.state === 'solid' || p.state === 'warn';
 
   function onSolid(x, y) {
-    const h = GAP / 2 + 1;
     for (const p of G.plats) {
       if (!solidState(p)) continue;
-      if (x >= p.x - h && x <= p.x + PS + h && y >= p.y - h && y <= p.y + PS + h) return true;
+      if (x >= p.x - 2 && x <= p.x + PS + 2 && y >= p.y - 2 && y <= p.y + PS + 2) return true;
+    }
+    for (const b of BRIDGES) {
+      if (!bridgeUp(b)) continue;
+      const inset = 10;
+      if (b.horiz) {
+        if (x >= b.x && x <= b.x + b.w && y >= b.y + inset && y <= b.y + b.h - inset) return true;
+      } else if (x >= b.x + inset && x <= b.x + b.w - inset && y >= b.y && y <= b.y + b.h) return true;
     }
     return false;
+  }
+
+  function bridgeUp(b) {
+    return solidState(G.plats[b.a]) && solidState(G.plats[b.b]);
+  }
+
+  function islandOf(x, y) {
+    for (const p of G.plats) if (x >= p.x - 2 && x <= p.x + PS + 2 && y >= p.y - 2 && y <= p.y + PS + 2) return p;
+    return null;
+  }
+
+  // Where should a ground enemy walk to reach (tx, ty)? Routes across bridges.
+  function navTarget(e, tx, ty) {
+    const a = islandOf(e.x, e.y);
+    let b = islandOf(tx, ty);
+    if (!b) {
+      let bd = Infinity;
+      for (const p of G.plats) {
+        if (!solidState(p)) continue;
+        const d = V.dist2(p.x + PS / 2, p.y + PS / 2, tx, ty);
+        if (d < bd) { bd = d; b = p; }
+      }
+    }
+    if (!a || !b || a === b) return { x: tx, y: ty };
+    const prev = new Array(9).fill(-1);
+    prev[a.i] = a.i;
+    const q = [a.i];
+    while (q.length) {
+      const i = q.shift();
+      if (i === b.i) break;
+      const r = (i / 3) | 0, c = i % 3;
+      for (const [dr, dc] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        const nr = r + dr, nc = c + dc;
+        if (nr < 0 || nr > 2 || nc < 0 || nc > 2) continue;
+        const j = nr * 3 + nc;
+        if (prev[j] !== -1 || !solidState(G.plats[i]) || !solidState(G.plats[j])) continue;
+        prev[j] = i;
+        q.push(j);
+      }
+    }
+    if (prev[b.i] === -1) return { x: tx, y: ty };
+    let n = b.i;
+    while (prev[n] !== a.i) n = prev[n];
+    const np = G.plats[n];
+    const ax = a.x + PS / 2, ay = a.y + PS / 2, nx = np.x + PS / 2, ny = np.y + PS / 2;
+    const ex = ax + (nx - ax) * ((PS / 2 - 10) / STEP), ey = ay + (ny - ay) * ((PS / 2 - 10) / STEP);
+    if (Math.hypot(e.x - ex, e.y - ey) < 30) return { x: nx, y: ny };
+    return { x: ex, y: ey };
   }
 
   function platAt(x, y) {
@@ -590,7 +661,7 @@
             p.nextKind = 'shrine';
             triggerSink(p, { shrine: true }, 1.0);
             w.triggered = true;
-            showBanner('A SHRINE RISES', 'The centre stone sinks. Claim one of three offerings.', 3.2);
+            showBanner('A SHRINE RISES', 'The centre island sinks. Claim one of three offerings.', 3.2);
           }
         }
         break;
@@ -600,7 +671,7 @@
           if (p.state === 'solid') {
             triggerSink(p, { boss: true, weapons: 1 }, 1.4);
             w.triggered = true;
-            showBanner('THE GROUND TREMBLES', 'Something ancient stirs beneath the centre stone', 3);
+            showBanner('THE GROUND TREMBLES', 'Something ancient stirs beneath the centre island', 3);
             V.sfx.warn();
           }
         }
@@ -965,6 +1036,10 @@
       return;
     }
 
+    if (!P.weapon.base && P.weapon.tier >= 2 && Math.random() < (P.weapon.tier >= 3 ? 0.5 : 0.2)) {
+      const d = V.rand(10, P.weapon.len * 0.9);
+      particle(P.x + Math.cos(P.angle) * d, P.y + Math.sin(P.angle) * d, { vx: V.rand(-20, 20), vy: V.rand(-60, -20), life: 0.6, color: P.weapon.color, size: 2, kind: 'ember' });
+    }
     if (!P.weapon.base) {
       P.weaponT -= dt;
       if (P.weaponT <= 0) breakWeapon();
@@ -1178,12 +1253,19 @@
       const idle = P.falling > 0;
       let vx = 0, vy = 0, ignoreEdges = false;
       if (e.ai !== 'guard') e.face = toP;
+      let nvx = dx / dist, nvy = dy / dist;
+      if (!e.flying) {
+        const t = navTarget(e, P.x, P.y);
+        const d = Math.hypot(t.x - e.x, t.y - e.y) || 1;
+        nvx = (t.x - e.x) / d;
+        nvy = (t.y - e.y) / d;
+      }
 
       switch (e.ai) {
         case 'lunger': {
           e.cd -= dt;
           if (e.state === 'walk') {
-            if (!idle) { vx = (dx / dist) * spd; vy = (dy / dist) * spd; }
+            if (!idle) { vx = nvx * spd; vy = nvy * spd; }
             if (!idle && dist < 150 && e.cd <= 0) { e.state = 'wind'; e.stateT = 0.4; }
           } else if (e.state === 'wind') {
             e.stateT -= dt;
@@ -1232,7 +1314,7 @@
               e.castCd = V.rand(2.4, 3.3);
             }
           } else {
-            if (dist > 330) { vx = (dx / dist) * spd; vy = (dy / dist) * spd; }
+            if (dist > 330) { vx = nvx * spd; vy = nvy * spd; }
             else if (dist < 230) { vx = -(dx / dist) * spd; vy = -(dy / dist) * spd; }
             else {
               const a = toP + Math.PI / 2 * (Math.sin(e.phase + G.t * 0.5) > 0 ? 1 : -1);
@@ -1246,7 +1328,7 @@
         }
         case 'bomber': {
           if (e.fuse == null) {
-            if (!idle) { vx = (dx / dist) * spd; vy = (dy / dist) * spd; }
+            if (!idle) { vx = nvx * spd; vy = nvy * spd; }
             if (!idle && dist < 55 + e.r) e.fuse = 0.7;
           } else {
             e.fuse -= dt;
@@ -1268,13 +1350,13 @@
         }
         case 'guard': {
           e.face += V.clamp(V.angleDiff(e.face, toP), -1.7 * dt, 1.7 * dt);
-          if (!idle) { vx = (dx / dist) * spd; vy = (dy / dist) * spd; }
+          if (!idle) { vx = nvx * spd; vy = nvy * spd; }
           break;
         }
         case 'charger': {
           e.cd -= dt;
           if (e.state === 'walk') {
-            if (!idle) { vx = (dx / dist) * spd; vy = (dy / dist) * spd; }
+            if (!idle) { vx = nvx * spd; vy = nvy * spd; }
             if (!idle && dist < 360 && e.cd <= 0) { e.state = 'wind'; e.stateT = 0.85; }
           } else if (e.state === 'wind') {
             e.stateT -= dt;
@@ -1314,7 +1396,7 @@
 
       if (!e.flying && !onSolid(e.x, e.y)) {
         e.falling = 0.6;
-        if (V.throttle('felltxt', 300)) addText(e.x, e.y - 20, 'Into the void!', '#c58cff', 13, 0.9);
+        if (V.throttle('felltxt', 300)) addText(e.x, e.y - 20, 'Over the edge!', '#c58cff', 13, 0.9);
         continue;
       }
       if (!idle && dist < e.r + P.r && e.fuse == null) {
@@ -1506,6 +1588,7 @@
     ctx.setTransform(DPR * zoom, 0, 0, DPR * zoom, DPR * ox, DPR * oy);
 
     drawPlatforms(time);
+    drawBridges(time);
     drawDecals();
     if (G.state !== 'title') {
       drawTelegraphs(time);
@@ -1523,6 +1606,7 @@
     drawLighting(zoom, ox, oy);
 
     ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+    V.drawForeClouds(ctx, W, H, G.cam, time, zoom, BACKDROP);
     drawVignette();
     if (G.state === 'title') { drawTitle(time); return; }
     drawHUD(time);
@@ -1543,13 +1627,14 @@
     ctx.translate(p.x + PS / 2 + o.dx, p.y + PS / 2 + o.dy);
     ctx.scale(o.s, o.s);
     ctx.translate(-PS / 2, -PS / 2);
-    ctx.drawImage(p.face, 0, PS);
+    if (p.state === 'sink' || p.state === 'rise') ctx.filter = `brightness(${0.4 + o.a * 0.6})`;
+    ctx.drawImage(p.under, 0, PS - V.UNDER_TOP);
+    if (p.waterfall) drawWaterfall(p.waterfall, time);
     ctx.drawImage(p.tex, 0, 0);
+    ctx.filter = 'none';
     if (p.state === 'warn') {
       const k = 1 - p.t / WARN_T;
       const pulse = 0.5 + Math.sin(time * 18) * 0.5;
-      ctx.fillStyle = `rgba(255,40,20,${0.06 + k * 0.12 * pulse})`;
-      ctx.fillRect(0, 0, PS, PS);
       ctx.save();
       ctx.globalCompositeOperation = 'lighter';
       ctx.strokeStyle = `rgba(255,${120 - k * 80},40,${0.35 + k * 0.6})`;
@@ -1563,20 +1648,18 @@
         ctx.stroke();
       }
       ctx.restore();
-      ctx.strokeStyle = `rgba(255,80,40,${0.5 + pulse * 0.4})`;
+      ctx.strokeStyle = `rgba(255,80,40,${0.45 + pulse * 0.45})`;
       ctx.lineWidth = 4;
-      ctx.strokeRect(2, 2, PS - 4, PS - 4);
-    }
-    if (p.state === 'sink' || p.state === 'rise') {
-      ctx.fillStyle = `rgba(0,0,0,${(1 - o.a) * 0.7})`;
-      ctx.fillRect(0, 0, PS, PS + V.FACE);
+      V.roundRect(ctx, 3, 3, PS - 6, PS - 6, V.CORNER);
+      ctx.stroke();
     }
     if (p.state === 'rise') {
       ctx.save();
       ctx.globalCompositeOperation = 'lighter';
       ctx.strokeStyle = 'rgba(124,242,255,0.6)';
       ctx.lineWidth = 6;
-      ctx.strokeRect(0, 0, PS, PS);
+      V.roundRect(ctx, 0, 0, PS, PS, V.CORNER);
+      ctx.stroke();
       ctx.restore();
     }
     if (p.riseFx > 0) {
@@ -1585,7 +1668,8 @@
       ctx.strokeStyle = `rgba(160,220,255,${p.riseFx * 0.7})`;
       ctx.lineWidth = 3;
       const g = (1 - p.riseFx) * 30;
-      ctx.strokeRect(-g, -g, PS + g * 2, PS + g * 2);
+      V.roundRect(ctx, -g, -g, PS + g * 2, PS + g * 2, V.CORNER + g);
+      ctx.stroke();
       ctx.restore();
     }
     ctx.restore();
@@ -1593,7 +1677,76 @@
       const c = bindXf(p, p.x + PS / 2, p.y + PS / 2);
       if (p.state === 'rise') addLight(c.x, c.y, 360 * c.s, 0.5 * o.a, '#7cf2ff', 0.25);
       if (p.state === 'warn') addLight(c.x, c.y, 260, 0.3, '#ff5a2b', 0.18 * (1 - p.t / WARN_T));
-      if (p.kind === 'shrine') addLight(c.x, c.y, 420 * c.s, 0.6 * o.a, '#ffd95a', 0.15);
+      if (p.kind === 'shrine') addLight(c.x, c.y, 420 * c.s, 0.6 * o.a, '#ffd95a', 0.06);
+    }
+  }
+
+  function drawWaterfall(wx, time) {
+    const top = PS - 6, h = 300, w = 26;
+    const g = ctx.createLinearGradient(0, top, 0, top + h);
+    g.addColorStop(0, 'rgba(170,220,255,0.95)');
+    g.addColorStop(0.7, 'rgba(170,220,255,0.5)');
+    g.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.moveTo(wx - w / 2, top);
+    ctx.lineTo(wx + w / 2, top);
+    ctx.lineTo(wx + w / 2 + 10, top + h);
+    ctx.lineTo(wx - w / 2 - 10, top + h);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(255,255,255,0.7)';
+    ctx.lineWidth = 2;
+    for (let i = 0; i < 5; i++) {
+      const lx = wx - w / 2 + 4 + i * 4.5;
+      const off = (time * 220 + i * 37) % 60;
+      for (let y = top + off; y < top + h * 0.8; y += 60) {
+        ctx.globalAlpha = 0.6 * (1 - (y - top) / h);
+        ctx.beginPath();
+        ctx.moveTo(lx, y);
+        ctx.lineTo(lx + (y - top) * 0.03, y + 18);
+        ctx.stroke();
+      }
+    }
+    ctx.globalAlpha = 1;
+    // little pool at the lip
+    ctx.fillStyle = 'rgba(120,190,240,0.85)';
+    ctx.beginPath();
+    ctx.ellipse(wx, PS - 22, 22, 9, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  function drawBridges(time) {
+    for (const b of BRIDGES) {
+      const up = bridgeUp(b);
+      if (b.active && !up) {
+        // collapse: planks tumble down
+        for (let i = 0; i < 14; i++) {
+          const t = Math.random();
+          const px = b.horiz ? b.x + t * b.w : b.x + V.rand(10, b.w - 10);
+          const py = b.horiz ? b.y + V.rand(10, b.h - 10) : b.y + t * b.h;
+          particle(px, py, { vx: V.rand(-40, 40), vy: V.rand(-40, 20), life: V.rand(0.6, 1), color: '#8a5a32', size: V.rand(5, 9), kind: 'shard', grav: 600 });
+        }
+      }
+      if (!b.active && up) {
+        for (let i = 0; i < 8; i++) particle(b.x + b.w / 2, b.y + b.h / 2, { speed: 100, life: 0.5, color: '#d8c49a', size: 3, kind: 'dot' });
+      }
+      b.active = up;
+      if (!up) continue;
+      const pa = G.plats[b.a], pb = G.plats[b.b];
+      const shake = pa.state === 'warn' || pb.state === 'warn' ? 2 : 0;
+      const sx = shake ? V.rand(-shake, shake) : 0, sy = shake ? V.rand(-shake, shake) : 0;
+      ctx.save();
+      ctx.translate(b.x + b.w / 2 + sx, b.y + b.h / 2 + sy);
+      if (!b.horiz) ctx.rotate(Math.PI / 2);
+      const len = b.horiz ? b.w : b.h;
+      ctx.drawImage(BRIDGE_TEX, -len / 2, -BRIDGE_TEX.height / 2);
+      ctx.restore();
+      // posts at the four ends
+      const posts = b.horiz
+        ? [[b.x + 4, b.y + 4], [b.x + 4, b.y + b.h - 4], [b.x + b.w - 4, b.y + 4], [b.x + b.w - 4, b.y + b.h - 4]]
+        : [[b.x + 4, b.y + 4], [b.x + b.w - 4, b.y + 4], [b.x + 4, b.y + b.h - 4], [b.x + b.w - 4, b.y + b.h - 4]];
+      for (const [px, py] of posts) V.drawBridgePost(ctx, px + sx, py + sy);
     }
   }
 
@@ -1744,10 +1897,10 @@
   }
 
   function brazierPos(p) {
-    const ins = 34;
-    const x = p.c === 0 ? p.x + ins : p.c === 2 ? p.x + PS - ins : p.x + PS / 2;
-    const y = p.r === 0 ? p.y + ins : p.r === 2 ? p.y + PS - ins : p.y + PS / 2;
-    return [x, y];
+    const dx = p.c - 1, dy = p.r - 1;
+    const corner = dx !== 0 && dy !== 0;
+    const d = corner ? 72 : 128;
+    return [p.x + PS / 2 + dx * d, p.y + PS / 2 + dy * d];
   }
 
   function drawBrazier(p, x, y, time) {
@@ -1969,24 +2122,46 @@
       const bh = w.tier === 3 ? 220 : w.tier === 2 ? 160 : 110;
       const bgr = ctx.createLinearGradient(0, -bh, 0, 0);
       bgr.addColorStop(0, V.rgba(glowC, 0));
-      bgr.addColorStop(1, V.rgba(glowC, 0.35));
+      bgr.addColorStop(1, V.rgba(glowC, 0.2));
       ctx.fillStyle = bgr;
       ctx.fillRect(-14, -bh, 28, bh);
       ctx.fillRect(-5, -bh, 10, bh);
       ctx.restore();
-      // rune circle on the ground
+      // carved pedestal with a rune ring
+      ctx.fillStyle = 'rgba(0,0,0,0.3)';
+      ctx.beginPath();
+      ctx.ellipse(4, 6, 30, 12, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = V.metalGrad(ctx, -28, 0, 28, 0, '#8a8274');
+      ctx.beginPath();
+      ctx.ellipse(0, 3, 27, 11, 0, 0, Math.PI);
+      ctx.lineTo(-27, -1);
+      ctx.ellipse(0, -1, 27, 11, 0, Math.PI, 0, true);
+      ctx.closePath();
+      ctx.fill();
+      const pg = ctx.createRadialGradient(-6, -4, 2, 0, -1, 27);
+      pg.addColorStop(0, '#d8d0c0');
+      pg.addColorStop(1, '#8a8070');
+      ctx.fillStyle = pg;
+      ctx.beginPath();
+      ctx.ellipse(0, -1, 27, 11, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = V.goldGrad(ctx, -27, -12, 27, 10);
+      ctx.lineWidth = 2;
+      ctx.stroke();
       ctx.save();
-      ctx.scale(1, 0.45);
+      ctx.translate(0, -1);
+      ctx.scale(1, 0.42);
       ctx.rotate(time * 0.8);
-      ctx.strokeStyle = V.rgba(glowC, 0.7);
+      ctx.strokeStyle = V.rgba(glowC, 0.85);
       ctx.lineWidth = 2;
       ctx.beginPath();
-      ctx.arc(0, 0, 30, 0, Math.PI * 2);
+      ctx.arc(0, 0, 19, 0, Math.PI * 2);
       ctx.stroke();
       for (let i = 0; i < 6; i++) {
         ctx.rotate(Math.PI / 3);
-        ctx.fillStyle = V.rgba(glowC, 0.8);
-        ctx.fillRect(26, -2, 8, 4);
+        ctx.fillStyle = V.rgba(glowC, 0.9);
+        ctx.fillRect(14, -1.5, 6, 3);
       }
       ctx.restore();
       // floating weapon
@@ -1994,12 +2169,19 @@
       ctx.save();
       ctx.translate(0, fy);
       ctx.rotate(-Math.PI / 4 + Math.sin(time * 1.5 + k.y) * 0.1);
-      const L = w.len * 1.15;
+      const L = w.len * 1.3;
       ctx.translate(-L / 2, 0);
-      ctx.shadowColor = glowC;
-      ctx.shadowBlur = 16;
+      ctx.shadowColor = V.rgba(glowC, 0.8);
+      ctx.shadowBlur = 7;
       V.drawWeapon(ctx, w, L);
       ctx.restore();
+      // orbiting sparkles for rare / legendary
+      const ns = w.tier >= 3 ? 5 : w.tier === 2 ? 3 : 1;
+      for (let i = 0; i < ns; i++) {
+        const a = time * 1.6 + (i / ns) * Math.PI * 2 + k.x;
+        const tw = 0.5 + 0.5 * Math.sin(time * 6 + i * 2.1);
+        V.twinkle(ctx, Math.cos(a) * 30, fy + Math.sin(a) * 14, 1.5 + tw * 2.2, glowC);
+      }
       // label when near
       const P = G.player;
       if (P && Math.hypot(P.x - k.x, P.y - k.y) < 190) {
@@ -2125,7 +2307,7 @@
     V.drawWeapon(ctx, { shape: 'greatsword', color: '#ffd95a', metal: '#d8d0e8', len: 60, tier: 3 }, 80);
     ctx.restore();
     ctx.restore();
-    addLight(b.x, b.y - 80, 300, 0.7 * b.a, '#ffd95a', 0.2 * fade);
+    addLight(b.x, b.y - 80, 300, 0.7 * b.a, '#ffd95a', 0.08 * fade);
   }
 
   function drawOffer(s, o, time) {
@@ -2504,7 +2686,7 @@
     lctx.setTransform(1, 0, 0, 1, 0, 0);
     lctx.globalCompositeOperation = 'source-over';
     lctx.clearRect(0, 0, lightC.width, lightC.height);
-    lctx.fillStyle = 'rgba(6,3,16,0.6)';
+    lctx.fillStyle = 'rgba(40,24,70,0.32)';
     lctx.fillRect(0, 0, lightC.width, lightC.height);
     lctx.globalCompositeOperation = 'destination-out';
     for (const L of lights) {
@@ -2642,7 +2824,7 @@
         const left = wv.quota - wv.spawned + aliveCount();
         sub = `${left} foe${left === 1 ? '' : 's'} remain`;
       } else if (wv.state === 'clear') sub = 'Cleared';
-      else if (wv.state === 'shrine') sub = G.shrine && !G.shrine.claimed ? 'Walk onto an offering to claim it' : 'The stones stir...';
+      else if (wv.state === 'shrine') sub = G.shrine && !G.shrine.claimed ? 'Walk onto an offering to claim it' : 'The islands stir...';
       else if (wv.state === 'boss') sub = 'Final wave';
       ctx.font = 'italic 14px Georgia, serif';
       ctx.textAlign = 'center';
@@ -2724,8 +2906,8 @@
     ctx.rotate(-Math.PI / 4);
     const iconL = 62;
     ctx.translate(-iconL / 2, 0);
-    ctx.shadowColor = w.color;
-    ctx.shadowBlur = 12;
+    ctx.shadowColor = V.rgba(w.color, 0.6);
+    ctx.shadowBlur = 5;
     V.drawWeapon(ctx, w, iconL);
     ctx.restore();
 
@@ -2737,7 +2919,7 @@
     ctx.font = '11px system-ui, sans-serif';
     ctx.fillStyle = 'rgba(236,230,248,0.6)';
     if (w.base) {
-      ctx.fillText('Heirloom · walk over weapons on the stones to wield them', tx, py0 + 44);
+      ctx.fillText('Heirloom · walk over weapons on the islands to wield them', tx, py0 + 44);
     } else {
       ctx.fillText(`${V.TIER_NAMES[w.tier]} · Right-click to throw for ${Math.round(w.throwDmg * m.throwMult * m.dmg)}`, tx, py0 + 44);
       const tbx = tx, tby = py0 + 58, tbw = pw - 116, tbh = 12;
@@ -2845,10 +3027,10 @@
     const lines = [
       'WASD / Arrows: move   ·   Space: dash',
       'Hold Left Mouse: attack   ·   Right Mouse: throw weapon',
-      'Walk over weapons on the stones to wield them (10s each)',
-      'Cracking stones sink, so get off them. They rise with new foes and weapons',
-      'Every 5 waves the centre stone becomes a relic shrine',
-      'Knock enemies into the void!',
+      'Walk over weapons on the islands to wield them (10s each)',
+      'Cracking islands sink, so get off them. They rise with new foes and weapons',
+      'Every 5 waves the centre island becomes a relic shrine',
+      'Knock enemies off the islands! Cross gaps on bridges, or dash over them',
     ];
     lines.forEach((l, i) => ctx.fillText(l, W / 2, fy + 110 + i * 28));
     if (G.relics.length) {
@@ -2876,14 +3058,14 @@
     ctx.font = 'italic 16px Georgia, serif';
     ctx.textAlign = 'center';
     ctx.fillStyle = '#d8d0e8';
-    ctx.fillText(won ? 'The Hollow King is no more. The ancestral blade is yours.' : 'The void claims another heir... rise and try again.', W / 2, fy + 92);
+    ctx.fillText(won ? 'The Hollow King is no more. The ancestral blade is yours.' : 'The sky claims another heir... rise and try again.', W / 2, fy + 92);
     V.divider(ctx, W / 2, fy + 116, fw - 140);
     const stats = [
       ['Wave reached', `${Math.min(G.wave.n, FINAL_WAVE)} / ${FINAL_WAVE}`],
       ['Foes slain', G.kills],
       ['Weapons wielded', G.weaponsUsed],
       ['Weapons thrown', G.throws],
-      ['Falls into the void', G.falls],
+      ['Falls from the islands', G.falls],
       ['Damage dealt', Math.round(G.damage).toLocaleString()],
     ];
     stats.forEach(([a, b], i) => {
@@ -2946,7 +3128,7 @@
     ctx.fillText('R E M A K E', W / 2, cy + size * 0.6 + 30);
     ctx.font = 'italic 17px Georgia, serif';
     ctx.fillStyle = '#d8d0e8';
-    ctx.fillText('Stones fall. Weapons rise. Every blade lasts but ten seconds.', W / 2, cy + size * 0.6 + 68);
+    ctx.fillText('Islands fall. Weapons rise. Every blade lasts but ten seconds.', W / 2, cy + size * 0.6 + 68);
     ctx.font = '13px system-ui, sans-serif';
     ctx.fillStyle = 'rgba(236,230,248,0.65)';
     ctx.fillText('WASD move  ·  Hold left-click attack  ·  Right-click throw  ·  Space dash  ·  Tab pause  ·  M mute', W / 2, cy + size * 0.6 + 100);
@@ -2977,6 +3159,6 @@
     get G() { return G; },
     newRun,
     step(dt, n) { for (let i = 0; i < n; i++) update(dt); },
-    mouse, keys, throwWeapon, tryDash, onSolid,
+    mouse, keys, throwWeapon, tryDash, onSolid, navTarget,
   };
 })();

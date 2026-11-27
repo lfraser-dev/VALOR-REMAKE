@@ -132,19 +132,66 @@ function goldBand(ctx, x, s, h = 3) {
   ctx.fill();
 }
 
-function bladeShape(ctx, x0, x1, s, w0, w1, metal, curve = 0) {
+function bladeShape(ctx, x0, x1, s, w0, w1, metal, curve = 0, glow = null) {
+  const path = () => {
+    ctx.beginPath();
+    ctx.moveTo(x0, -w0 * s);
+    ctx.quadraticCurveTo((x0 + x1) / 2, (-w1 - curve) * s, x1 - 6 * s, (-w1 - curve * 0.6) * s);
+    ctx.lineTo(x1, -curve * s * 0.8);
+    ctx.quadraticCurveTo(x1 - 5 * s, (w1 - curve * 0.3) * s, (x0 + x1) / 2, (w1 - curve * 0.4) * s);
+    ctx.lineTo(x0, w0 * s);
+    ctx.closePath();
+  };
+  if (glow) {
+    ctx.save();
+    ctx.shadowColor = glow;
+    ctx.shadowBlur = 3 * s;
+    ctx.globalAlpha = 0.7;
+    ctx.fillStyle = glow;
+    path();
+    ctx.fill();
+    ctx.restore();
+  }
   ctx.fillStyle = V.metalGrad(ctx, 0, -w0 * s, 0, w0 * s, metal);
-  ctx.beginPath();
-  ctx.moveTo(x0, -w0 * s);
-  ctx.quadraticCurveTo((x0 + x1) / 2, (-w1 - curve) * s, x1 - 6 * s, (-w1 - curve * 0.6) * s);
-  ctx.lineTo(x1, -curve * s * 0.8);
-  ctx.quadraticCurveTo(x1 - 5 * s, (w1 - curve * 0.3) * s, (x0 + x1) / 2, (w1 - curve * 0.4) * s);
-  ctx.lineTo(x0, w0 * s);
-  ctx.closePath();
+  path();
   ctx.fill();
-  ctx.strokeStyle = 'rgba(20,20,30,0.55)';
-  ctx.lineWidth = 0.6 * s;
+  // two-tone facets: the lower bevel catches less light
+  ctx.save();
+  ctx.clip();
+  ctx.fillStyle = 'rgba(10,15,30,0.22)';
+  ctx.fillRect(x0, -curve * s * 0.5, x1 - x0, 20 * s);
+  // ridge line
+  ctx.strokeStyle = 'rgba(255,255,255,0.55)';
+  ctx.lineWidth = 0.5 * s;
+  ctx.beginPath();
+  ctx.moveTo(x0 + 2 * s, -curve * s * 0.5);
+  ctx.quadraticCurveTo((x0 + x1) / 2, -curve * s * 1.0, x1 - 1 * s, -curve * s * 0.8);
   ctx.stroke();
+  // bright edge on the top bevel
+  ctx.strokeStyle = 'rgba(255,255,255,0.8)';
+  ctx.lineWidth = 0.7 * s;
+  ctx.beginPath();
+  ctx.moveTo(x0 + 1 * s, (-w0 + 0.5) * s);
+  ctx.quadraticCurveTo((x0 + x1) / 2, (-w1 - curve + 0.5) * s, x1 - 6 * s, (-w1 - curve * 0.6 + 0.4) * s);
+  ctx.stroke();
+  ctx.restore();
+  path();
+  ctx.strokeStyle = glow ? V.rgba(glow, 0.9) : 'rgba(20,20,30,0.55)';
+  ctx.lineWidth = (glow ? 0.9 : 0.6) * s;
+  ctx.stroke();
+}
+
+// small gold filigree swirl
+function filigree(ctx, x, y, s, dir = 1) {
+  ctx.save();
+  ctx.strokeStyle = V.goldGrad(ctx, x - 4 * s, y - 4 * s, x + 4 * s, y + 4 * s);
+  ctx.lineWidth = 0.7 * s;
+  ctx.beginPath();
+  ctx.moveTo(x - 5 * s, y);
+  ctx.bezierCurveTo(x - 2 * s, y - 3 * s * dir, x + 2 * s, y - 3 * s * dir, x + 2 * s, y);
+  ctx.bezierCurveTo(x + 2 * s, y + 1.5 * s * dir, x, y + 1.5 * s * dir, x, y);
+  ctx.stroke();
+  ctx.restore();
 }
 
 function runes(ctx, x0, x1, s, color, n) {
@@ -161,7 +208,7 @@ function runes(ctx, x0, x1, s, color, n) {
 }
 
 // Draw a weapon pointing along +x. Grip at origin, tip at x = len.
-V.drawWeapon = (ctx, w, len) => {
+function paintWeapon(ctx, w, len) {
   const L = len;
   const s = L / (w.len || 40);
   const c = w.color;
@@ -196,7 +243,7 @@ V.drawWeapon = (ctx, w, len) => {
       const gx = L * (big ? 0.26 : 0.22);
       crossguard(ctx, gx, s, c, big ? 1.25 : 1);
       const bw = big ? 5.2 : 4;
-      bladeShape(ctx, gx + 2.5 * s, L, s, bw, bw * 0.85, m);
+      bladeShape(ctx, gx + 2.5 * s, L, s, bw, bw * 0.85, m, 0, w.tier >= 3 ? c : null);
       // ricasso gold
       ctx.fillStyle = V.goldGrad(ctx, 0, -bw * s, 0, bw * s);
       ctx.beginPath();
@@ -220,6 +267,8 @@ V.drawWeapon = (ctx, w, len) => {
       ctx.lineTo(L * 0.86, -bw * 0.45 * s);
       ctx.stroke();
       if (w.tier >= 2) runes(ctx, gx + 10 * s, L * 0.8, s, c, big ? 5 : 3);
+      filigree(ctx, gx + 6 * s, -bw * 0.45 * s, s * 0.8, 1);
+      filigree(ctx, gx + 6 * s, bw * 0.45 * s, s * 0.8, -1);
       break;
     }
     case 'katana': {
@@ -242,7 +291,7 @@ V.drawWeapon = (ctx, w, len) => {
       ctx.beginPath();
       ctx.ellipse(L * 0.3, 0, 2 * s, 6 * s, 0, 0, Math.PI * 2);
       ctx.fill();
-      bladeShape(ctx, L * 0.31, L, s, 2.6, 2.4, m, 3.5);
+      bladeShape(ctx, L * 0.31, L, s, 2.6, 2.4, m, 3.5, w.tier >= 3 ? c : null);
       ctx.strokeStyle = 'rgba(255,255,255,0.85)';
       ctx.lineWidth = 0.7 * s;
       ctx.beginPath();
@@ -737,5 +786,79 @@ V.drawWeapon = (ctx, w, len) => {
       ctx.fillRect(0, -3, L, 6);
     }
   }
+  ctx.restore();
+}
+
+// ---------------------------------------------------------------- sprite cache + shine
+// Weapons are painted once at 3x resolution, then drawn as images (crisp + fast).
+const SPR_K = 3;
+const sprCache = new Map();
+function spriteFor(w) {
+  const key = w.id || [w.shape, w.color, w.metal, w.len].join('|');
+  let sp = sprCache.get(key);
+  if (sp) return sp;
+  const Lb = (w.len || 40) * SPR_K;
+  const pad = 16 * SPR_K;
+  const c = document.createElement('canvas');
+  c.width = Math.ceil(Lb * 1.15 + pad * 2);
+  c.height = Math.ceil(Lb * 1.4 + pad * 2);
+  const x = c.getContext('2d');
+  x.translate(pad, c.height / 2);
+  paintWeapon(x, w, Lb);
+  sp = { c, ox: pad, oy: c.height / 2, Lb };
+  sprCache.set(key, sp);
+  return sp;
+}
+
+const shC = document.createElement('canvas');
+const shX = shC.getContext('2d');
+function shine(ctx, sp, k, w) {
+  const t = performance.now() / 1000;
+  const period = w.tier >= 3 ? 2.0 : w.tier === 2 ? 2.8 : 3.6;
+  const seed = (w.id ? w.id.length * 0.37 : 0);
+  const ph = ((t + seed) % period) / period;
+  if (ph > 0.4) return;
+  const u = ph / 0.4;
+  if (shC.width < sp.c.width) shC.width = sp.c.width;
+  if (shC.height < sp.c.height) shC.height = sp.c.height;
+  shX.globalCompositeOperation = 'source-over';
+  shX.clearRect(0, 0, shC.width, shC.height);
+  shX.drawImage(sp.c, 0, 0);
+  shX.globalCompositeOperation = 'source-in';
+  const bx = sp.ox + (-0.2 + u * 1.4) * sp.Lb;
+  const g = shX.createLinearGradient(bx - 30, sp.oy - 60, bx + 30, sp.oy + 60);
+  g.addColorStop(0, 'rgba(255,255,255,0)');
+  g.addColorStop(0.5, w.tier >= 3 ? 'rgba(255,245,200,0.95)' : 'rgba(255,255,255,0.8)');
+  g.addColorStop(1, 'rgba(255,255,255,0)');
+  shX.fillStyle = g;
+  shX.fillRect(0, 0, sp.c.width, sp.c.height);
+  ctx.save();
+  ctx.shadowBlur = 0;
+  ctx.globalCompositeOperation = 'lighter';
+  ctx.drawImage(shC, 0, 0, sp.c.width, sp.c.height, -sp.ox * k, -sp.oy * k, sp.c.width * k, sp.c.height * k);
+  ctx.restore();
+}
+
+// Draw a weapon pointing along +x. Grip at origin, tip at x = len.
+V.drawWeapon = (ctx, w, len, opts) => {
+  const sp = spriteFor(w);
+  const k = len / sp.Lb;
+  ctx.drawImage(sp.c, -sp.ox * k, -sp.oy * k, sp.c.width * k, sp.c.height * k);
+  if ((w.tier || 0) >= 1 && !(opts && opts.noShine)) shine(ctx, sp, k, w);
+};
+
+// Four-point twinkle star
+V.twinkle = (ctx, x, y, r, color) => {
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  V.glow(ctx, x, y, r * 2.5, color, 0.4);
+  ctx.fillStyle = '#ffffff';
+  ctx.beginPath();
+  ctx.moveTo(x, y - r * 1.6);
+  ctx.quadraticCurveTo(x, y, x + r * 1.6, y);
+  ctx.quadraticCurveTo(x, y, x, y + r * 1.6);
+  ctx.quadraticCurveTo(x, y, x - r * 1.6, y);
+  ctx.quadraticCurveTo(x, y, x, y - r * 1.6);
+  ctx.fill();
   ctx.restore();
 };
