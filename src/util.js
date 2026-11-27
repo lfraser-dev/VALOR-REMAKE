@@ -131,5 +131,12 @@ V.sfx = {
   heal() { V.tone(700, 0.1, 'sine', 0.05, 300); },
   warn() { V.tone(220, 0.25, 'sawtooth', 0.05); V.tone(220, 0.25, 'sawtooth', 0.05, 0, 0.3); },
   win() { [392, 523, 659, 784, 1046].forEach((f, i) => V.tone(f, 0.25, 'triangle', 0.06, 0, i * 0.12)); },
+  rumble() { V.noise(0.6, 0.08, 120); V.tone(60, 0.6, 'sawtooth', 0.03, -20); },
+  collapse() { if (V.throttle('collapse', 200)) { V.noise(0.8, 0.14, 180); V.tone(90, 0.7, 'triangle', 0.06, -60); } },
+  rise() { if (V.throttle('rise', 200)) { V.tone(110, 0.7, 'triangle', 0.05, 220); V.noise(0.5, 0.05, 400); } },
+  fall() { V.tone(600, 0.6, 'sine', 0.05, -520); },
+  pickup() { V.tone(523, 0.08, 'triangle', 0.05); V.tone(784, 0.1, 'triangle', 0.05, 0, 0.06); V.tone(1046, 0.14, 'triangle', 0.04, 0, 0.12); },
+  shatter() { V.noise(0.25, 0.08, 3200); V.tone(1400, 0.2, 'triangle', 0.03, -900); },
+  block() { if (V.throttle('block', 80)) V.tone(900, 0.06, 'square', 0.03, -300); },
   lose() { [392, 330, 262, 196].forEach((f, i) => V.tone(f, 0.3, 'triangle', 0.06, 0, i * 0.18)); },
 };
